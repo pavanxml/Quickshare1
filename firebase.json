@@ -1,0 +1,12 @@
+{
+  "hosting": {
+    "public": "hosting-dist",
+    "ignore": ["**/.*"],
+    "headers": [
+      {
+        "source": "/app.@(js|css)",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
+      }
+    ]
+  }
+}

@@ -1,5 +1,5 @@
 {
-  "name": "parcel-lantern",
+  "name": "file-share",
   "version": "1.0.0",
   "description": "",
   "main": "index.js",
@@ -7,13 +7,15 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "build:hosting": "node scripts/build-hosting.mjs"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "module",
   "dependencies": {
+    "@google-cloud/firestore": "9.4.1",
     "@types/node": "^25.0.3",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
@@ -33,6 +35,7 @@
     "@types/better-sqlite3": "^7.6.13",
     "@types/yazl": "3.3.1",
     "autoprefixer": "^10.4.23",
+    "esbuild": "0.28.2",
     "postcss": "^8.5.6",
     "tailwindcss": "^3.4.1"
   }

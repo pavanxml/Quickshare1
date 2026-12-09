@@ -3,6 +3,7 @@
 import { useState, useRef } from "react";
 import { FileUp, FolderOpen } from "lucide-react";
 import { APP_NAME } from "@/lib/brand";
+import { backendUrl, connectTransferServer, warmTransferServer } from "@/lib/backend-url";
 import { sendFile, sendFolder } from "@/lib/upload-file";
 import { FILE_LINK_SECONDS } from "@/lib/transfer-limits";
 
@@ -37,8 +38,9 @@ export default function Home() {
         setProgress(0);
 
         try {
+            if (mode === 'video' && !file && !folder.length) throw new Error("Choose a file or folder.");
+            await connectTransferServer();
             if (mode === 'video') {
-                if (!file && !folder.length) throw new Error("Choose a file or folder.");
                 const details = {
                     caption: content,
                     ttl_seconds: ttl ? Number(ttl) : FILE_LINK_SECONDS,
@@ -56,18 +58,20 @@ export default function Home() {
                     max_views: maxViews ? parseInt(maxViews) : undefined
                 };
 
-                const res = await fetch("/api/pastes", {
+                const res = await fetch(backendUrl("/api/pastes"), {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify(body),
                 });
 
-                const data = await res.json();
-                if (!res.ok) throw new Error(data.error || "Something went wrong");
+                const data = await res.json().catch(() => null);
+                if (!res.ok || !data?.url) throw new Error(data?.error || "The transfer server is warming up. Please try again shortly.");
                 setResult(data);
             }
-        } catch (err: any) {
-            setError(err.message);
+        } catch (err) {
+            setError(err instanceof TypeError
+                ? "The transfer server may still be starting. Please try again shortly."
+                : err instanceof Error ? err.message : "Could not create the share link. Please try again.");
         } finally {
             setLoading(false);
             if (mode !== 'video') setProgress(0);
@@ -96,7 +100,7 @@ export default function Home() {
                         {APP_NAME}
                     </h1>
                     <p className="text-lg text-white/60 font-light tracking-wide">
-                        Share files, notes, and links.
+                        Share files, folders, notes, and links.
                     </p>
                 </header>
 
@@ -188,7 +192,7 @@ export default function Home() {
                             </button>
                         </div>
 
-                        <form onSubmit={handleSubmit} className="px-6 pb-6">
+                        <form onSubmit={handleSubmit} onFocus={warmTransferServer} className="px-6 pb-6">
                             {mode === 'text' && (
                                 <div className="mb-6 group">
                                     <textarea
@@ -324,7 +328,7 @@ export default function Home() {
                                 disabled={loading}
                                 className="w-full bg-white text-black font-bold py-4 rounded-xl shadow-[0_0_20px_rgba(255,255,255,0.3)] hover:shadow-[0_0_30px_rgba(255,255,255,0.5)] transition-all transform hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-50 disabled:cursor-not-allowed"
                             >
-                                {loading ? (mode === 'video' ? `Uploading ${progress}%` : "Creating link…") : "Create Share Link"}
+                                {loading ? (mode === 'video' && progress > 0 ? `Uploading ${progress}%` : "Connecting to server…") : "Create Share Link"}
                             </button>
                         </form>
                     </GlassCard>

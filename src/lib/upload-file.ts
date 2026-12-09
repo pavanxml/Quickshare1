@@ -1,4 +1,5 @@
 import { CHUNK_BYTES, MAX_FILE_BYTES, MAX_FOLDER_FILES, type FolderEntry } from "./transfer-limits";
+import { backendUrl } from "./backend-url";
 
 interface FileDetails {
     caption: string;
@@ -23,7 +24,7 @@ class PartError extends Error {
 function uploadPart(id: string, offset: number, part: Blob, report: (loaded: number) => void) {
     return new Promise<{ received: number; id?: string }>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
-        xhr.open("PUT", "/api/file-transfers");
+        xhr.open("PUT", backendUrl("/api/file-transfers"));
         xhr.responseType = "json";
         xhr.timeout = 5 * 60 * 1000;
         xhr.setRequestHeader("Content-Type", "application/octet-stream");
@@ -84,7 +85,7 @@ async function sendUpload(source: UploadSource, details: FileDetails, onProgress
     if (size === 0) throw new Error("Choose a non-empty file.");
     if (size > MAX_FILE_BYTES) throw new Error("Choose a file or folder up to 10 GB.");
 
-    const start = await fetch("/api/file-transfers", {
+    const start = await fetch(backendUrl("/api/file-transfers"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...details, name, size, mime, entries }),
@@ -109,7 +110,8 @@ async function sendUpload(source: UploadSource, details: FileDetails, onProgress
                 offset = end;
                 if (uploaded.id) {
                     onProgress(100);
-                    return { id: uploaded.id, url: `${window.location.origin}/p/${uploaded.id}` };
+                    const url = new URL(backendUrl(`/p/${uploaded.id}`), window.location.origin);
+                    return { id: uploaded.id, url: url.href };
                 }
                 break;
             } catch (error) {

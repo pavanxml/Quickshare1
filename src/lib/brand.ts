@@ -1,1 +1,1 @@
-export const APP_NAME = "Parcel Lantern";
+export const APP_NAME = "File Share";
