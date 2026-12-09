@@ -8,6 +8,7 @@ import { pipeline } from "stream/promises";
 import { Readable, Transform } from "stream";
 import { uploadDir } from "@/lib/transfer-files";
 import { MAX_FILE_BYTES } from "@/lib/transfer-limits";
+import { allowHosting, hostingOptions } from "@/lib/hosting-cors";
 
 // Disable default body parser for streaming is not needed in App Router as it uses web standards
 // export const config = {
@@ -16,7 +17,8 @@ import { MAX_FILE_BYTES } from "@/lib/transfer-limits";
 //     },
 // };
 
-export async function POST(req: NextRequest) {
+export const OPTIONS = hostingOptions;
+export const POST = allowHosting(async (req: NextRequest) => {
     try {
         const contentType = req.headers.get("content-type") || "";
         const metaHeader = req.headers.get("x-paste-meta");
@@ -121,4 +123,4 @@ export async function POST(req: NextRequest) {
         console.error("Create paste error:", error);
         return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
     }
-}
+});

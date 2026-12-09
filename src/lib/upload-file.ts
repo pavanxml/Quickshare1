@@ -52,7 +52,9 @@ export function sendFile(file: File, details: FileDetails, onProgress: (progress
 }
 
 export function sendFolder(files: File[], details: FileDetails, onProgress: (progress: number) => void) {
-    if (!files.length || files.length > MAX_FOLDER_FILES) throw new Error("Choose a folder with up to 10,000 files.");
+    if (!files.length || files.length > MAX_FOLDER_FILES) {
+        throw new Error(`Choose a folder with up to ${MAX_FOLDER_FILES.toLocaleString("en-US")} files.`);
+    }
     const entries = files.map(file => ({ path: file.webkitRelativePath, size: file.size }));
     const size = entries.reduce((sum, entry) => sum + entry.size, 0);
     if (!size) throw new Error("Choose a folder with at least one non-empty file.");

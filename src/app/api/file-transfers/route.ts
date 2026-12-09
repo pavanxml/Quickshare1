@@ -6,10 +6,12 @@ import { pipeline } from "node:stream/promises";
 import { nanoid } from "nanoid";
 import { NextRequest, NextResponse } from "next/server";
 import { getAdapter } from "@/lib/factory";
+import { allowHosting, hostingOptions } from "@/lib/hosting-cors";
 import { previewMime, transferDir, transferIdPattern, type TransferFile } from "@/lib/transfer-files";
 import { CHUNK_BYTES, FILE_LINK_SECONDS, MAX_FILE_BYTES, MAX_FOLDER_FILES, type FolderEntry } from "@/lib/transfer-limits";
 
 export const runtime = "nodejs";
+export const OPTIONS = hostingOptions;
 
 const idleMs = 30 * 60 * 1000;
 const diskHeadroom = 256 * 1024 * 1024;
@@ -44,7 +46,7 @@ async function readDetails(req: NextRequest) {
     const chunks = [];
     for await (const chunk of Readable.fromWeb(req.body as Parameters<typeof Readable.fromWeb>[0])) {
         size += chunk.length;
-        if (size > 4 * 1024 * 1024) return null;
+        if (size > 16 * 1024 * 1024) throw new RangeError("The folder’s file list is too large.");
         chunks.push(chunk);
     }
     return JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -53,7 +55,7 @@ async function readDetails(req: NextRequest) {
 function folderEntries(input: unknown, size: number): FolderEntry[] | undefined {
     if (input === undefined) return;
     if (!Array.isArray(input) || !input.length || input.length > MAX_FOLDER_FILES) {
-        throw new Error("Choose a folder with up to 10,000 files.");
+        throw new Error(`Choose a folder with up to ${MAX_FOLDER_FILES.toLocaleString("en-US")} files.`);
     }
     let total = 0;
     const names = new Set<string>();
@@ -104,9 +106,15 @@ async function sweep(now: number) {
     }
 }
 
-export async function POST(req: NextRequest) {
+export const POST = allowHosting(async (req: NextRequest) => {
     try {
-        const body = await readDetails(req).catch(() => null);
+        let body;
+        try {
+            body = await readDetails(req);
+        } catch (error) {
+            if (error instanceof RangeError) return failure(error.message, 413);
+            return failure("Invalid upload details.", 400);
+        }
         if (!body || typeof body.name !== "string" || !body.name.trim() ||
             !Number.isSafeInteger(body.size) || body.size <= 0) {
             return failure("Choose a non-empty file.", 400);
@@ -160,9 +168,9 @@ export async function POST(req: NextRequest) {
         console.error("Could not open file transfer:", error);
         return failure("Could not start the upload. Please try again.", 500);
     }
-}
+});
 
-export async function PUT(req: NextRequest) {
+export const PUT = allowHosting(async (req: NextRequest) => {
     const id = req.headers.get("x-upload-id");
     const offsetValue = req.headers.get("x-upload-offset");
     const upload = id && transferIdPattern.test(id) ? uploads.get(id) : undefined;
@@ -204,8 +212,10 @@ export async function PUT(req: NextRequest) {
                 if (bytes !== length) throw new Error("Incomplete upload part.");
             } catch (error) {
                 await truncate(partPath, offset).catch(() => {});
-                if ((error as NodeJS.ErrnoException).code === "ENOSPC") {
-                    return failure("The server ran out of storage during upload.", 507);
+                const code = (error as NodeJS.ErrnoException).code;
+                if (code === "ENOSPC" || code === "EDQUOT" || code === "EFBIG") {
+                    console.warn("File Share storage rejected an upload chunk:", code, "at offset", offset);
+                    return failure(code === "EFBIG" ? "The host reached its file size limit." : "The server ran out of storage during upload.", 507);
                 }
                 return failure("This upload part was interrupted. Retry the part.", 409);
             }
@@ -235,4 +245,4 @@ export async function PUT(req: NextRequest) {
         upload.touched = Date.now();
         upload.writing = false;
     }
-}
+});

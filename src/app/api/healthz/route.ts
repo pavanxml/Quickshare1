@@ -1,9 +1,11 @@
 import { getAdapter } from "@/lib/factory";
 import { NextResponse } from "next/server";
+import { allowHosting, hostingOptions } from "@/lib/hosting-cors";
 
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export const OPTIONS = hostingOptions;
+export const GET = allowHosting(async () => {
     const adapter = getAdapter();
     const healthy = await adapter.isHealthy();
 
@@ -12,4 +14,4 @@ export async function GET() {
     }
 
     return NextResponse.json({ ok: true });
-}
+});
