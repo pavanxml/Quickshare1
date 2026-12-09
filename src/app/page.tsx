@@ -5,7 +5,7 @@ import { FileUp, FolderOpen } from "lucide-react";
 import { APP_NAME } from "@/lib/brand";
 import { backendUrl, connectTransferServer, warmTransferServer } from "@/lib/backend-url";
 import { sendFile, sendFolder } from "@/lib/upload-file";
-import { FILE_LINK_SECONDS } from "@/lib/transfer-limits";
+import { SHARE_LIFETIME_SECONDS } from "@/lib/transfer-limits";
 
 const GlassCard = ({ children, className = "" }: { children: React.ReactNode; className?: string }) => (
     <div className={`backdrop-blur-xl bg-white/10 border border-white/20 shadow-[0_8px_32px_0_rgba(31,38,135,0.37)] rounded-2xl ${className}`}>
@@ -18,7 +18,7 @@ export default function Home() {
     const [content, setContent] = useState("");
     const [file, setFile] = useState<File | null>(null);
     const [folder, setFolder] = useState<File[]>([]);
-    const [ttl, setTtl] = useState<string>("");
+    const [ttl, setTtl] = useState(String(SHARE_LIFETIME_SECONDS));
     const [maxViews, setMaxViews] = useState<string>("");
     const [result, setResult] = useState<{ id: string; url: string } | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -43,7 +43,7 @@ export default function Home() {
             if (mode === 'video') {
                 const details = {
                     caption: content,
-                    ttl_seconds: ttl ? Number(ttl) : FILE_LINK_SECONDS,
+                    ttl_seconds: Number(ttl),
                     max_views: maxViews ? Number(maxViews) : undefined,
                 };
                 const report = (value: number) => setProgress(previous => Math.max(previous, value));
@@ -54,7 +54,7 @@ export default function Home() {
                 const body: any = {
                     content,
                     type: mode,
-                    ttl_seconds: ttl ? parseInt(ttl) : undefined,
+                    ttl_seconds: Number(ttl),
                     max_views: maxViews ? parseInt(maxViews) : undefined
                 };
 
@@ -289,15 +289,15 @@ export default function Home() {
                                     </label>
                                     <div className="relative">
                                         <select
-                                            value={mode === 'video' && !ttl ? String(FILE_LINK_SECONDS) : ttl}
+                                            value={ttl}
                                             onChange={(e) => setTtl(e.target.value)}
                                             className="w-full bg-black/20 text-white rounded-xl p-3 text-sm border border-transparent focus:border-white/10 outline-none appearance-none cursor-pointer hover:bg-black/30 transition-colors"
                                         >
-                                            {mode !== 'video' && <option value="" className="bg-neutral-800">Never</option>}
                                             <option value="60" className="bg-neutral-800">1 Minute</option>
                                             <option value="300" className="bg-neutral-800">5 Minutes</option>
                                             <option value="3600" className="bg-neutral-800">1 Hour</option>
                                             <option value="86400" className="bg-neutral-800">1 Day</option>
+                                            <option value={SHARE_LIFETIME_SECONDS} className="bg-neutral-800">2 Days</option>
                                         </select>
                                     </div>
                                 </div>

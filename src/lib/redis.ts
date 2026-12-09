@@ -1,6 +1,6 @@
 import { Redis } from "ioredis";
 import { nanoid } from "nanoid";
-import { CreatePasteOptions, Paste, StorageAdapter } from "./storage";
+import { effectiveExpiry, shareExpiresAt, type CreatePasteOptions, type Paste, type StorageAdapter } from "./storage";
 
 export class RedisAdapter implements StorageAdapter {
     private redis: Redis;
@@ -12,6 +12,8 @@ export class RedisAdapter implements StorageAdapter {
     async createPaste(options: CreatePasteOptions): Promise<string> {
         const id = nanoid(8);
         const now = Date.now();
+        const expires_at = shareExpiresAt(now, options.ttl_seconds);
+        const ttl = (expires_at - now) / 1000;
 
         const pasteData = {
             id,
@@ -20,7 +22,7 @@ export class RedisAdapter implements StorageAdapter {
             file_url: options.file_url,
             mime_type: options.mime_type,
             created_at: now,
-            expires_at: options.ttl_seconds ? now + options.ttl_seconds * 1000 : null,
+            expires_at,
             initial_views: options.max_views ?? null,
         };
 
@@ -28,20 +30,12 @@ export class RedisAdapter implements StorageAdapter {
 
         // Store main data
         const key = `paste:${id}`;
-        if (options.ttl_seconds) {
-            multi.set(key, JSON.stringify(pasteData), "EX", options.ttl_seconds);
-        } else {
-            multi.set(key, JSON.stringify(pasteData));
-        }
+        multi.set(key, JSON.stringify(pasteData), "EX", ttl);
 
         // Store view limit if exists
         if (options.max_views !== undefined) {
             const viewsKey = `paste:${id}:views`;
-            if (options.ttl_seconds) {
-                multi.set(viewsKey, options.max_views, "EX", options.ttl_seconds);
-            } else {
-                multi.set(viewsKey, options.max_views);
-            }
+            multi.set(viewsKey, options.max_views, "EX", ttl);
         }
 
         await multi.exec();
@@ -58,7 +52,8 @@ export class RedisAdapter implements StorageAdapter {
         const pasteData = JSON.parse(dataStr);
 
         // TTL Check
-        if (pasteData.expires_at && nowMs > pasteData.expires_at) {
+        const expires_at = effectiveExpiry(pasteData);
+        if (nowMs >= expires_at) {
             return null;
         }
 
@@ -87,6 +82,7 @@ export class RedisAdapter implements StorageAdapter {
 
         return {
             ...pasteData,
+            expires_at,
             views_left: currentViews
         };
     }

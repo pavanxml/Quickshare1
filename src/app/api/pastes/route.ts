@@ -1,13 +1,14 @@
 import { getAdapter } from "@/lib/factory";
 import { NextRequest, NextResponse } from "next/server";
-import { mkdir, rm } from "fs/promises";
+import { mkdir, rename, rm, writeFile } from "fs/promises";
 import { createWriteStream } from "fs";
 import path from "path";
 import { nanoid } from "nanoid";
 import { pipeline } from "stream/promises";
 import { Readable, Transform } from "stream";
 import { uploadDir } from "@/lib/transfer-files";
-import { MAX_FILE_BYTES } from "@/lib/transfer-limits";
+import { MAX_FILE_BYTES, shareLifetime } from "@/lib/transfer-limits";
+import { shareExpiresAt } from "@/lib/storage";
 import { allowHosting, hostingOptions } from "@/lib/hosting-cors";
 
 // Disable default body parser for streaming is not needed in App Router as it uses web standards
@@ -37,12 +38,16 @@ export const POST = allowHosting(async (req: NextRequest) => {
             if (!body.content || typeof body.content !== "string" || body.content.trim().length === 0) {
                 return NextResponse.json({ error: "Content is required." }, { status: 400 });
             }
+            const ttl = shareLifetime(body.ttl_seconds);
+            if (ttl === null) {
+                return NextResponse.json({ error: "Choose an expiration of up to 2 days." }, { status: 400 });
+            }
 
             const adapter = getAdapter();
             const id = await adapter.createPaste({
                 content: body.content,
                 type: body.type || 'text',
-                ttl_seconds: body.ttl_seconds ? Number(body.ttl_seconds) : undefined,
+                ttl_seconds: ttl,
                 max_views: body.max_views ? Number(body.max_views) : undefined,
             });
 
@@ -77,11 +82,17 @@ export const POST = allowHosting(async (req: NextRequest) => {
             if (!req.body || !meta || typeof meta !== "object" || Array.isArray(meta)) {
                 return NextResponse.json({ error: "No file body." }, { status: 400 });
             }
+            const ttl = shareLifetime(meta.ttl_seconds);
+            if (ttl === null) {
+                return NextResponse.json({ error: "Choose an expiration of up to 2 days." }, { status: 400 });
+            }
 
             const ext = typeof meta.extension === "string" && /^\.[A-Za-z0-9]{1,16}$/.test(meta.extension) ? meta.extension : ".bin";
             const filename = `${nanoid()}${ext}`;
             await mkdir(uploadDir, { recursive: true });
             const filePath = path.join(uploadDir, filename);
+            const expiryPath = filePath + ".meta";
+            const pendingExpiryPath = expiryPath + ".tmp";
 
             let bytes = 0;
             const checkSize = new Transform({
@@ -94,16 +105,18 @@ export const POST = allowHosting(async (req: NextRequest) => {
             try {
                 await pipeline(Readable.fromWeb(req.body as Parameters<typeof Readable.fromWeb>[0]),
                     checkSize, createWriteStream(filePath));
+                await writeFile(pendingExpiryPath, JSON.stringify({ expiresAt: shareExpiresAt(Date.now(), ttl) }));
+                await rename(pendingExpiryPath, expiryPath);
                 id = await getAdapter().createPaste({
                     content: meta.content || "File Share",
                     type: "mixed",
                     file_url: `/uploads/${filename}`,
                     mime_type: meta.mime_type || "application/octet-stream",
-                    ttl_seconds: meta.ttl_seconds ? Number(meta.ttl_seconds) : undefined,
+                    ttl_seconds: ttl,
                     max_views: meta.max_views ? Number(meta.max_views) : undefined,
                 });
             } catch (error) {
-                await rm(filePath, { force: true }).catch(() => {});
+                await Promise.allSettled([filePath, expiryPath, pendingExpiryPath].map(file => rm(file, { force: true })));
                 if (bytes > MAX_FILE_BYTES) {
                     return NextResponse.json({ error: "The file exceeds the 10 GB limit." }, { status: 413 });
                 }

@@ -1,4 +1,4 @@
-import { CreatePasteOptions, Paste, StorageAdapter } from "./storage";
+import { effectiveExpiry, shareExpiresAt, type CreatePasteOptions, type Paste, type StorageAdapter } from "./storage";
 import { nanoid } from "nanoid";
 
 export class MemoryAdapter implements StorageAdapter {
@@ -16,7 +16,7 @@ export class MemoryAdapter implements StorageAdapter {
             mime_type: options.mime_type,
             views_left: options.max_views ?? null,
             initial_views: options.max_views ?? null,
-            expires_at: options.ttl_seconds ? now + options.ttl_seconds * 1000 : null,
+            expires_at: shareExpiresAt(now, options.ttl_seconds),
             created_at: now,
         };
 
@@ -29,8 +29,9 @@ export class MemoryAdapter implements StorageAdapter {
         if (!paste) return null;
 
         // Check TTL
-        if (paste.expires_at && nowMs > paste.expires_at) {
-            // Lazy cleanup logic could go here, but for now just return null
+        const expires_at = effectiveExpiry(paste);
+        if (nowMs >= expires_at) {
+            this.store.delete(id);
             return null;
         }
 
@@ -47,7 +48,13 @@ export class MemoryAdapter implements StorageAdapter {
         }
 
         // Since this is memory, the object mutation is "atomic" enough for single-threaded nodejs event loop
-        return { ...paste, views_left: currentViews };
+        return { ...paste, expires_at, views_left: currentViews };
+    }
+
+    async purgeExpired(nowMs: number): Promise<void> {
+        for (const [id, paste] of this.store) {
+            if (effectiveExpiry(paste) <= nowMs) this.store.delete(id);
+        }
     }
 
     async isHealthy(): Promise<boolean> {

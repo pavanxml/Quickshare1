@@ -4,7 +4,7 @@ import path from "node:path";
 import { Readable, type PassThrough } from "node:stream";
 import { NextRequest } from "next/server";
 import { ZipFile } from "yazl";
-import { previewMime, transferDir, transferIdPattern, uploadDir, type TransferFile } from "@/lib/transfer-files";
+import { legacyFileExpiry, legacyFilePattern, previewMime, transferDir, transferIdPattern, uploadDir, type TransferFile } from "@/lib/transfer-files";
 
 const legacyMime: Record<string, string> = {
     ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp",
@@ -23,17 +23,21 @@ function byteRange(header: string, size: number) {
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ filename: string }> }) {
     const { filename } = await params;
-    if (!/^[A-Za-z0-9_-]{21}[A-Za-z0-9_.-]{0,20}$/.test(filename)) {
+    const transfer = transferIdPattern.test(filename);
+    if (!transfer && !legacyFilePattern.test(filename)) {
         return new Response("File not found", { status: 404 });
     }
-    const transfer = transferIdPattern.test(filename);
     const filePath = path.join(transfer ? transferDir : uploadDir, filename);
     try {
+        const { size, mtimeMs } = await stat(filePath);
         const file: TransferFile = transfer
             ? JSON.parse(await readFile(filePath + ".json", "utf8"))
-            : { name: filename, mime: legacyMime[path.extname(filename).toLowerCase()] || "application/octet-stream", expiresAt: Infinity };
+            : {
+                name: filename,
+                mime: legacyMime[path.extname(filename).toLowerCase()] || "application/octet-stream",
+                expiresAt: await legacyFileExpiry(filePath, mtimeMs),
+            };
         if (Date.now() >= file.expiresAt) return new Response("File has expired", { status: 404 });
-        const { size } = await stat(filePath);
         const mime = file.entries ? "application/zip" : previewMime(file.mime);
         const disposition = file.entries || mime === "application/octet-stream" || request.nextUrl.searchParams.has("download")
             ? "attachment"

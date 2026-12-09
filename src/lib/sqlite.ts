@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import { nanoid } from "nanoid";
-import { CreatePasteOptions, Paste, StorageAdapter } from "./storage";
+import { effectiveExpiry, shareExpiresAt, type CreatePasteOptions, type Paste, type StorageAdapter } from "./storage";
+import { SHARE_LIFETIME_SECONDS } from "./transfer-limits";
 import path from "path";
 import { tmpdir } from "node:os";
 import fs from "fs";
@@ -67,7 +68,7 @@ export class SqliteAdapter implements StorageAdapter {
             mime_type: options.mime_type,
             views_left: options.max_views ?? null,
             initial_views: options.max_views ?? null,
-            expires_at: options.ttl_seconds ? now + options.ttl_seconds * 1000 : null,
+            expires_at: shareExpiresAt(now, options.ttl_seconds),
             created_at: now,
         };
 
@@ -99,7 +100,8 @@ export class SqliteAdapter implements StorageAdapter {
         if (!row) return null;
 
         // 2. TTL Check
-        if (row.expires_at && nowMs > row.expires_at) {
+        const expires_at = effectiveExpiry(row);
+        if (nowMs >= expires_at) {
             return null;
         }
 
@@ -127,6 +129,7 @@ export class SqliteAdapter implements StorageAdapter {
 
                 return {
                     ...row,
+                    expires_at,
                     views_left: newViews
                 };
             } catch (e) {
@@ -136,7 +139,12 @@ export class SqliteAdapter implements StorageAdapter {
             }
         }
 
-        return row;
+        return { ...row, expires_at };
+    }
+
+    async purgeExpired(nowMs: number): Promise<void> {
+        this.db.prepare("DELETE FROM pastes WHERE expires_at <= ? OR created_at <= ?")
+            .run(nowMs, nowMs - SHARE_LIFETIME_SECONDS * 1000);
     }
 
     async isHealthy(): Promise<boolean> {

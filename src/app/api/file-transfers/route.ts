@@ -1,5 +1,5 @@
 import { createWriteStream } from "node:fs";
-import { mkdir, readdir, readFile, rename, rm, stat, statfs, truncate, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, stat, statfs, truncate, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -7,8 +7,8 @@ import { nanoid } from "nanoid";
 import { NextRequest, NextResponse } from "next/server";
 import { getAdapter } from "@/lib/factory";
 import { allowHosting, hostingOptions } from "@/lib/hosting-cors";
-import { previewMime, transferDir, transferIdPattern, type TransferFile } from "@/lib/transfer-files";
-import { CHUNK_BYTES, FILE_LINK_SECONDS, MAX_FILE_BYTES, MAX_FOLDER_FILES, type FolderEntry } from "@/lib/transfer-limits";
+import { previewMime, purgeExpiredFiles, transferDir, transferIdPattern, type TransferFile } from "@/lib/transfer-files";
+import { CHUNK_BYTES, MAX_FILE_BYTES, MAX_FOLDER_FILES, shareLifetime, type FolderEntry } from "@/lib/transfer-limits";
 
 export const runtime = "nodejs";
 export const OPTIONS = hostingOptions;
@@ -87,17 +87,13 @@ async function sweep(now: number) {
             ));
         }
     }
+    await purgeExpiredFiles(now);
     for (const entry of await readdir(transferDir)) {
         const id = entry.slice(0, -5);
-        if (!transferIdPattern.test(id)) continue;
+        if (!entry.endsWith(".part") || !transferIdPattern.test(id) || uploads.has(id)) continue;
         const entryPath = path.join(transferDir, entry);
         try {
-            if (entry.endsWith(".json")) {
-                const file: TransferFile = JSON.parse(await readFile(entryPath, "utf8"));
-                if (now < file.expiresAt) continue;
-                await rm(path.join(transferDir, id), { force: true });
-                await rm(entryPath, { force: true });
-            } else if (entry.endsWith(".part") && !uploads.has(id) && now - (await stat(entryPath)).mtimeMs >= idleMs) {
+            if (now - (await stat(entryPath)).mtimeMs >= idleMs) {
                 await rm(entryPath, { force: true });
             }
         } catch (error) {
@@ -126,8 +122,8 @@ export const POST = allowHosting(async (req: NextRequest) => {
         } catch (error) {
             return failure((error as Error).message, 400);
         }
-        const ttl = body.ttl_seconds ?? FILE_LINK_SECONDS;
-        if (!Number.isSafeInteger(ttl) || ttl < 1 || ttl > FILE_LINK_SECONDS ||
+        const ttl = shareLifetime(body.ttl_seconds);
+        if (ttl === null ||
             (body.max_views !== undefined && (!Number.isSafeInteger(body.max_views) || body.max_views < 1))) {
             return failure("Choose a valid expiration and view limit.", 400);
         }

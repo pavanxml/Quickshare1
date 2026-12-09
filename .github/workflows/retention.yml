@@ -1,0 +1,27 @@
+name: File Share retention
+
+on:
+  schedule:
+    - cron: "23 */2 * * *"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+
+concurrency:
+  group: file-share-retention
+
+jobs:
+  purge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Clear expired shares
+        run: |
+          endpoint="https://quickshare1-xbzn.onrender.com/api/maintenance/retention"
+          token="$(curl --fail --silent --show-error \
+            -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=file-share-render-retention" | jq -er .value)"
+          echo "::add-mask::$token"
+          curl --fail --silent --show-error --retry 3 --retry-delay 10 --max-time 90 \
+            -X POST -H "Authorization: Bearer $token" "$endpoint" | jq -e '.ok == true'

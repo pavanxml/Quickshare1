@@ -3,7 +3,7 @@
 A temporary file, note, and link sharing application built with Next.js.
 
 ## Overview
-Text notes and shared URLs support optional expiration and view limits. Files and folders support up to 10 GB per transfer, subject to available server storage. Uploads stream in retryable parts, and links for files and folders expire within one day. Files support HTTP byte ranges. Folders preserve their paths in one ZIP download generated from the stored files on demand.
+Shares expire after two days by default, with shorter expiration and optional view limits available. The retention workflow runs every two hours to remove expired records and files. Uploads stream in retryable parts with a 10 GB application limit, subject to hosting limits. Files support HTTP byte ranges. Folder downloads preserve their paths in one ZIP.
 
 Render's default filesystem is temporary. Uploaded files are lost when the service restarts, redeploys, or spins down. Installations that need files to survive those events need persistent storage before offering long-lived links.
 
@@ -14,7 +14,7 @@ The public homepage is deployed to Firebase Hosting. Build it with `npm run buil
 - **Framework**: Next.js 15 (App Router)
 - **Language**: TypeScript
 - **Styling**: Tailwind CSS
-- **Persistence**: Hybrid (Redis, SQLite, or Memory). Defaults to SQLite if Redis not configured.
+- **Persistence**: Firestore for deployed share records, with SQLite for local development and legacy records.
 
 ## Setup & Running
 
