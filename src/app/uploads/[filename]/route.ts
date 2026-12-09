@@ -1,51 +1,89 @@
+import { createReadStream } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
+import path from "node:path";
+import { Readable, type PassThrough } from "node:stream";
+import { NextRequest } from "next/server";
+import { ZipFile } from "yazl";
+import { previewMime, transferDir, transferIdPattern, uploadDir, type TransferFile } from "@/lib/transfer-files";
 
-import { NextRequest, NextResponse } from "next/server";
-import fs from "fs";
-import path from "path";
-import { Readable } from "stream";
+const legacyMime: Record<string, string> = {
+    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp",
+    ".gif": "image/gif", ".avif": "image/avif", ".mp4": "video/mp4", ".webm": "video/webm",
+    ".mov": "video/quicktime", ".ogv": "video/ogg",
+};
 
-export async function GET(
-    request: NextRequest,
-    props: { params: Promise<{ filename: string }> }
-) {
-    const params = await props.params;
-    const filename = params.filename;
+function byteRange(header: string, size: number) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(header);
+    if (!match || (!match[1] && !match[2])) return null;
+    const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+    const end = match[1] && match[2] ? Math.min(size - 1, Number(match[2])) : size - 1;
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end) return null;
+    return { start, end };
+}
 
-    if (!filename) {
-        return new NextResponse("Filename required", { status: 400 });
+export async function GET(request: NextRequest, { params }: { params: Promise<{ filename: string }> }) {
+    const { filename } = await params;
+    if (!/^[A-Za-z0-9_-]{21}[A-Za-z0-9_.-]{0,20}$/.test(filename)) {
+        return new Response("File not found", { status: 404 });
     }
+    const transfer = transferIdPattern.test(filename);
+    const filePath = path.join(transfer ? transferDir : uploadDir, filename);
+    try {
+        const file: TransferFile = transfer
+            ? JSON.parse(await readFile(filePath + ".json", "utf8"))
+            : { name: filename, mime: legacyMime[path.extname(filename).toLowerCase()] || "application/octet-stream", expiresAt: Infinity };
+        if (Date.now() >= file.expiresAt) return new Response("File has expired", { status: 404 });
+        const { size } = await stat(filePath);
+        const mime = file.entries ? "application/zip" : previewMime(file.mime);
+        const disposition = file.entries || mime === "application/octet-stream" || request.nextUrl.searchParams.has("download")
+            ? "attachment"
+            : "inline";
+        const name = encodeURIComponent(Buffer.from(file.name, "utf8").toString("utf8"))
+            .replace(/['()*]/g, char => "%" + char.charCodeAt(0).toString(16));
+        const headers = new Headers({
+            "Accept-Ranges": "bytes",
+            "Cache-Control": "private, no-store",
+            "Content-Type": mime,
+            "Content-Disposition": `${disposition}; filename*=UTF-8''${name}`,
+            "X-Content-Type-Options": "nosniff",
+        });
 
-    // Determine storage path
-    const isVercel = process.env.VERCEL === '1' || process.env.NODE_ENV === 'production';
-    const uploadDir = isVercel
-        ? path.join('/tmp', 'uploads')
-        : path.join(process.cwd(), "public", "uploads");
-
-    const filePath = path.join(uploadDir, filename);
-
-    if (!fs.existsSync(filePath)) {
-        // Fallback for local development if not in /tmp but in public
-        // (Scenario: Developed locally in public/uploads, then switched flag but file is there)
-        if (isVercel) {
-            const localFallback = path.join(process.cwd(), "public", "uploads", filename);
-            if (fs.existsSync(localFallback)) {
-                // We can't stream from public/uploads via fs in Vercel usually if it's not included in build
-                // But standard nextjs public folder handling should handle it via normal URL.
-                // However, if we are here, it means we are trying to serve via API.
-                // Let's just return 404 for now to be safe.
+        if (file.entries) {
+            const zip = new ZipFile();
+            const output = zip.outputStream as PassThrough;
+            zip.on("error", error => output.destroy(error));
+            let offset = 0;
+            for (const entry of file.entries) {
+                const start = offset;
+                offset += entry.size;
+                if (entry.size === 0) {
+                    zip.addBuffer(Buffer.alloc(0), entry.path, { compress: false });
+                } else {
+                    zip.addReadStreamLazy(entry.path, { compress: false, size: entry.size }, callback => {
+                        callback(null, createReadStream(filePath, { start, end: start + entry.size - 1, signal: request.signal }));
+                    });
+                }
             }
+            if (offset !== size) return new Response("The folder is incomplete", { status: 404 });
+            headers.delete("Accept-Ranges");
+            zip.end();
+            return new Response(Readable.toWeb(output) as ReadableStream<Uint8Array>, { headers });
         }
-        return new NextResponse("File not found", { status: 404 });
+
+        const requestedRange = request.headers.get("range");
+        const range = requestedRange ? byteRange(requestedRange, size) : null;
+        if (requestedRange && !range) {
+            headers.set("Content-Range", `bytes */${size}`);
+            return new Response(null, { status: 416, headers });
+        }
+        if (range) headers.set("Content-Range", `bytes ${range.start}-${range.end}/${size}`);
+        headers.set("Content-Length", String(range ? range.end - range.start + 1 : size));
+        const stream = createReadStream(filePath, { ...range, signal: request.signal });
+        return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, {
+            status: range ? 206 : 200,
+            headers,
+        });
+    } catch {
+        return new Response("File not found", { status: 404 });
     }
-
-    const stats = fs.statSync(filePath);
-    const stream = fs.createReadStream(filePath);
-
-    // @ts-ignore
-    return new NextResponse(Readable.from(stream), {
-        headers: {
-            "Content-Type": "application/octet-stream", // You might want to store mime-type in DB and pass it here if possible, or guess it.
-            "Content-Length": stats.size.toString(),
-        },
-    });
 }

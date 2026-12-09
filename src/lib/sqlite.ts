@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import { nanoid } from "nanoid";
 import { CreatePasteOptions, Paste, StorageAdapter } from "./storage";
 import path from "path";
+import { tmpdir } from "node:os";
 import fs from "fs";
 
 export class SqliteAdapter implements StorageAdapter {
@@ -14,7 +15,7 @@ export class SqliteAdapter implements StorageAdapter {
 
         let dbPath;
         if (isVercel) {
-            dbPath = path.join('/tmp', 'database.sqlite');
+            dbPath = path.join(tmpdir(), 'database.sqlite');
             console.log("Using /tmp database path:", dbPath);
         } else {
             dbPath = path.join(process.cwd(), "database.sqlite");

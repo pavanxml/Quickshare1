@@ -1,11 +1,13 @@
 import { getAdapter } from "@/lib/factory";
 import { NextRequest, NextResponse } from "next/server";
-import { writeFile, mkdir } from "fs/promises";
+import { mkdir, rm } from "fs/promises";
 import { createWriteStream } from "fs";
 import path from "path";
 import { nanoid } from "nanoid";
 import { pipeline } from "stream/promises";
-import { Readable } from "stream";
+import { Readable, Transform } from "stream";
+import { uploadDir } from "@/lib/transfer-files";
+import { MAX_FILE_BYTES } from "@/lib/transfer-limits";
 
 // Disable default body parser for streaming is not needed in App Router as it uses web standards
 // export const config = {
@@ -17,9 +19,10 @@ import { Readable } from "stream";
 export async function POST(req: NextRequest) {
     try {
         const contentType = req.headers.get("content-type") || "";
+        const metaHeader = req.headers.get("x-paste-meta");
 
         // 1. Handle JSON (Text, URL)
-        if (contentType.includes("application/json")) {
+        if (!metaHeader && contentType.includes("application/json")) {
             // Manually parse body because bodyParser is false
             const chunks = [];
             for await (const chunk of req.body as any) {
@@ -54,12 +57,12 @@ export async function POST(req: NextRequest) {
         const isMultipart = contentType.includes("multipart/form-data");
         const isBinary = contentType === "application/octet-stream" || contentType.startsWith("video/") || contentType.startsWith("image/") || contentType.startsWith("application/");
 
-        if (isBinary || isMultipart) {
-            // For simplicity and 10GB support, we rely on the Client sending the file as the Request Body (binary).
-
-            const metaHeader = req.headers.get("x-paste-meta");
+        if (metaHeader || isBinary || isMultipart) {
             if (!metaHeader) {
                 return NextResponse.json({ error: "Missing x-paste-meta header for streaming upload." }, { status: 400 });
+            }
+            if (Number(req.headers.get("content-length")) > MAX_FILE_BYTES) {
+                return NextResponse.json({ error: "The file exceeds the 10 GB limit." }, { status: 413 });
             }
 
             let meta: any;
@@ -69,48 +72,41 @@ export async function POST(req: NextRequest) {
                 return NextResponse.json({ error: "Invalid x-paste-meta header JSON." }, { status: 400 });
             }
 
-            if (!req.body) {
+            if (!req.body || !meta || typeof meta !== "object" || Array.isArray(meta)) {
                 return NextResponse.json({ error: "No file body." }, { status: 400 });
             }
 
-            const ext = meta.extension || ".bin";
+            const ext = typeof meta.extension === "string" && /^\.[A-Za-z0-9]{1,16}$/.test(meta.extension) ? meta.extension : ".bin";
             const filename = `${nanoid()}${ext}`;
-
-            // Determine Storage Path
-            const isVercel = process.env.VERCEL === '1' || process.env.NODE_ENV === 'production';
-            const uploadDir = isVercel
-                ? path.join('/tmp', 'uploads')
-                : path.join(process.cwd(), "public", "uploads");
-
             await mkdir(uploadDir, { recursive: true });
             const filePath = path.join(uploadDir, filename);
 
-            // Stream to disk
-            // @ts-ignore - native stream web vs node stream mismatch
-            const nodeStream = Readable.fromWeb(req.body as any);
-            await pipeline(nodeStream, createWriteStream(filePath));
-
-            // Determine serving URL
-            // If local public, can serve directly via /uploads/filename
-            // If /tmp, need a route to serve it.
-            // We created a route at /uploads/[filename] that handles this.
-            // So we can strictly use that route for consistency, or standard public static hosting for local.
-
-            // Let's use the route we created for everything to be consistent.
-            // But nextjs static serving is better for public folder.
-            const fileUrl = isVercel
-                ? `/uploads/${filename}`
-                : `/uploads/${filename}`; // This route will proxy to /tmp or public
-
-            const adapter = getAdapter();
-            const id = await adapter.createPaste({
-                content: meta.content || "File Share",
-                type: 'mixed', // Use mixed to allow text description + file
-                file_url: fileUrl,
-                mime_type: meta.mime_type || "application/octet-stream",
-                ttl_seconds: meta.ttl_seconds ? Number(meta.ttl_seconds) : undefined,
-                max_views: meta.max_views ? Number(meta.max_views) : undefined,
+            let bytes = 0;
+            const checkSize = new Transform({
+                transform(chunk: Buffer, _encoding, done) {
+                    bytes += chunk.length;
+                    done(bytes > MAX_FILE_BYTES ? new Error("The file exceeds the 10 GB limit.") : null, chunk);
+                },
             });
+            let id;
+            try {
+                await pipeline(Readable.fromWeb(req.body as Parameters<typeof Readable.fromWeb>[0]),
+                    checkSize, createWriteStream(filePath));
+                id = await getAdapter().createPaste({
+                    content: meta.content || "File Share",
+                    type: "mixed",
+                    file_url: `/uploads/${filename}`,
+                    mime_type: meta.mime_type || "application/octet-stream",
+                    ttl_seconds: meta.ttl_seconds ? Number(meta.ttl_seconds) : undefined,
+                    max_views: meta.max_views ? Number(meta.max_views) : undefined,
+                });
+            } catch (error) {
+                await rm(filePath, { force: true }).catch(() => {});
+                if (bytes > MAX_FILE_BYTES) {
+                    return NextResponse.json({ error: "The file exceeds the 10 GB limit." }, { status: 413 });
+                }
+                throw error;
+            }
 
             const host = req.headers.get("host") || "localhost:3000";
             const protocol = req.headers.get("x-forwarded-proto") || "http";

@@ -1,14 +1,15 @@
-# Pastebin Lite
+# Parcel Lantern
 
-A secure, ephemeral pastebin application built with Next.js and Redis.
+A temporary file, note, and link sharing application built with Next.js.
 
 ## Overview
-This application allows users to share text snippets with optional expiration (TTL) and view limits. 
-It meets all functional requirements including deterministic testing support and robust view counting.
+Text notes and shared URLs support optional expiration and view limits. Files and folders support up to 10 GB per transfer, subject to available server storage. Uploads stream in retryable parts, and links for files and folders expire within one day. Files support HTTP byte ranges. Folders preserve their paths in one ZIP download generated from the stored files on demand.
+
+Render's default filesystem is temporary. Uploaded files are lost when the service restarts, redeploys, or spins down. Installations that need files to survive those events need persistent storage before offering long-lived links.
 
 ## Tech Stack
 
-- **Framework**: Next.js 14 (App Router)
+- **Framework**: Next.js 15 (App Router)
 - **Language**: TypeScript
 - **Styling**: Tailwind CSS
 - **Persistence**: Hybrid (Redis, SQLite, or Memory). Defaults to SQLite if Redis not configured.

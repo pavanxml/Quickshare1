@@ -1,6 +1,10 @@
 "use client";
 
 import { useState, useRef } from "react";
+import { FileUp, FolderOpen } from "lucide-react";
+import { APP_NAME } from "@/lib/brand";
+import { sendFile, sendFolder } from "@/lib/upload-file";
+import { FILE_LINK_SECONDS } from "@/lib/transfer-limits";
 
 const GlassCard = ({ children, className = "" }: { children: React.ReactNode; className?: string }) => (
     <div className={`backdrop-blur-xl bg-white/10 border border-white/20 shadow-[0_8px_32px_0_rgba(31,38,135,0.37)] rounded-2xl ${className}`}>
@@ -12,6 +16,7 @@ export default function Home() {
     const [mode, setMode] = useState<'text' | 'video' | 'url'>('text');
     const [content, setContent] = useState("");
     const [file, setFile] = useState<File | null>(null);
+    const [folder, setFolder] = useState<File[]>([]);
     const [ttl, setTtl] = useState<string>("");
     const [maxViews, setMaxViews] = useState<string>("");
     const [result, setResult] = useState<{ id: string; url: string } | null>(null);
@@ -20,6 +25,9 @@ export default function Home() {
     const [progress, setProgress] = useState(0);
     const [copied, setCopied] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
+    const folderInputRef = useRef<HTMLInputElement>(null);
+    const selection = file?.name || folder[0]?.webkitRelativePath.split("/")[0];
+    const selectedSize = file?.size ?? folder.reduce((size, entry) => size + entry.size, 0);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -30,55 +38,14 @@ export default function Home() {
 
         try {
             if (mode === 'video') {
-                if (!file) throw new Error("Please select a file.");
-
-                // XMLHttpRequest for Progress & Streaming
-                await new Promise((resolve, reject) => {
-                    const xhr = new XMLHttpRequest();
-                    xhr.open("POST", "/api/pastes");
-
-                    // Metadata Header
-                    const meta = {
-                        content: content || "Video Share",
-                        ttl_seconds: ttl ? parseInt(ttl) : undefined,
-                        max_views: maxViews ? parseInt(maxViews) : undefined,
-                        extension: file.name.substring(file.name.lastIndexOf('.')),
-                        mime_type: file.type
-                    };
-                    xhr.setRequestHeader("x-paste-meta", JSON.stringify(meta));
-                    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
-
-                    xhr.upload.onprogress = (event) => {
-                        if (event.lengthComputable) {
-                            const percentComplete = (event.loaded / event.total) * 100;
-                            setProgress(Math.round(percentComplete));
-                        }
-                    };
-
-                    xhr.onload = () => {
-                        if (xhr.status >= 200 && xhr.status < 300) {
-                            try {
-                                const data = JSON.parse(xhr.responseText);
-                                setResult(data);
-                                resolve(data);
-                            } catch (e) {
-                                reject(new Error("Invalid server response"));
-                            }
-                        } else {
-                            try {
-                                const err = JSON.parse(xhr.responseText);
-                                reject(new Error(err.error || "Upload failed"));
-                            } catch (e) {
-                                reject(new Error("Upload failed with status " + xhr.status));
-                            }
-                        }
-                    };
-
-                    xhr.onerror = () => reject(new Error("Network error"));
-
-                    // Send raw file
-                    xhr.send(file);
-                });
+                if (!file && !folder.length) throw new Error("Choose a file or folder.");
+                const details = {
+                    caption: content,
+                    ttl_seconds: ttl ? Number(ttl) : FILE_LINK_SECONDS,
+                    max_views: maxViews ? Number(maxViews) : undefined,
+                };
+                const report = (value: number) => setProgress(previous => Math.max(previous, value));
+                setResult(await (file ? sendFile(file, details, report) : sendFolder(folder, details, report)));
 
             } else {
                 // Text or URL
@@ -126,10 +93,10 @@ export default function Home() {
             <div className="w-full max-w-2xl z-10">
                 <header className="mb-12 text-center">
                     <h1 className="text-6xl font-black tracking-tighter mb-4 bg-gradient-to-br from-white via-white to-white/50 bg-clip-text text-transparent drop-shadow-sm">
-                        QuickShare
+                        {APP_NAME}
                     </h1>
                     <p className="text-lg text-white/60 font-light tracking-wide">
-                        Securely share Text, Videos, or Websites.
+                        Share files, notes, and links.
                     </p>
                 </header>
 
@@ -207,7 +174,7 @@ export default function Home() {
                                     }`}
                             >
                                 <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
-                                File Upload
+                                Files & Folders
                             </button>
                             <button
                                 onClick={() => setMode('url')}
@@ -250,38 +217,53 @@ export default function Home() {
 
                             {mode === 'video' && (
                                 <div className="mb-6 space-y-4">
-                                    <div
-                                        onClick={() => fileInputRef.current?.click()}
-                                        className={`border-2 border-dashed border-white/10 hover:border-white/30 rounded-xl p-8 flex flex-col items-center justify-center transition-all cursor-pointer bg-black/10 hover:bg-black/20 ${file ? 'border-green-500/30 bg-green-500/5' : ''}`}
-                                    >
+                                    <div className="rounded-xl border border-dashed border-white/20 bg-black/10 p-4 text-center">
                                         <input
                                             ref={fileInputRef}
                                             type="file"
                                             className="hidden"
-                                            onChange={(e) => setFile(e.target.files?.[0] || null)}
+                                            onChange={(event) => {
+                                                const nextFile = event.currentTarget.files?.[0];
+                                                if (nextFile) { setFile(nextFile); setFolder([]); setError(null); }
+                                                event.currentTarget.value = "";
+                                            }}
                                         />
-                                        {file ? (
-                                            <>
-                                                <div className="w-12 h-12 rounded-full bg-green-500/20 text-green-400 flex items-center justify-center mb-3">
-                                                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
-                                                </div>
-                                                <p className="font-medium text-white">{file.name}</p>
-                                                <p className="text-sm text-white/50">{(file.size / 1024 / 1024).toFixed(2)} MB</p>
-                                            </>
+                                        <input ref={folderInputRef} type="file" className="hidden" {...{ webkitdirectory: "" }}
+                                            onChange={(event) => {
+                                                const files = Array.from(event.currentTarget.files ?? []);
+                                                if (files.length) { setFolder(files); setFile(null); setError(null); }
+                                                event.currentTarget.value = "";
+                                            }}
+                                        />
+                                        <div className="flex flex-wrap justify-center gap-2">
+                                            <button type="button" disabled={loading} onClick={() => fileInputRef.current?.click()}
+                                                className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-white/10 px-3 text-sm font-semibold text-white hover:bg-white/20">
+                                                <FileUp size={17} aria-hidden="true" /> Choose file
+                                            </button>
+                                            <button type="button" disabled={loading} onClick={() => {
+                                                if (folderInputRef.current && "webkitdirectory" in folderInputRef.current) folderInputRef.current.click();
+                                                else setError("This browser cannot pick folders. Select a ZIP file instead.");
+                                            }} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-white/10 px-3 text-sm font-semibold text-white hover:bg-white/20">
+                                                <FolderOpen size={17} aria-hidden="true" /> Choose folder
+                                            </button>
+                                        </div>
+                                        {selection ? (
+                                            <div className="mt-3">
+                                                <p className="break-all font-medium text-white">{selection}</p>
+                                                <p className="text-sm text-white/65">
+                                                    {folder.length > 0 && `${folder.length} files · ZIP download · `}
+                                                    {selectedSize >= 1e9 ? `${(selectedSize / 1e9).toFixed(2)} GB` : `${(selectedSize / 1e6).toFixed(2)} MB`}
+                                                </p>
+                                            </div>
                                         ) : (
-                                            <>
-                                                <div className="w-12 h-12 rounded-full bg-white/5 text-white/50 flex items-center justify-center mb-3 group-hover:scale-110 transition-transform">
-                                                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
-                                                </div>
-                                                <p className="font-medium text-white">Upload File</p>
-                                                <p className="text-sm text-white/40">Any format (Large files supported)</p>
-                                            </>
+                                            <p className="mt-3 text-sm text-white/60">Up to 10 GB per file or folder</p>
                                         )}
                                     </div>
                                     <textarea
                                         value={content}
                                         onChange={(e) => setContent(e.target.value)}
                                         rows={2}
+                                        maxLength={4000}
                                         placeholder="Add a caption (optional)..."
                                         className="w-full bg-black/20 border-2 border-transparent focus:border-white/10 rounded-xl p-4 text-white placeholder-white/30 focus:outline-none focus:bg-black/30 transition-all resize-none font-sans text-sm"
                                     />
@@ -303,11 +285,11 @@ export default function Home() {
                                     </label>
                                     <div className="relative">
                                         <select
-                                            value={ttl}
+                                            value={mode === 'video' && !ttl ? String(FILE_LINK_SECONDS) : ttl}
                                             onChange={(e) => setTtl(e.target.value)}
                                             className="w-full bg-black/20 text-white rounded-xl p-3 text-sm border border-transparent focus:border-white/10 outline-none appearance-none cursor-pointer hover:bg-black/30 transition-colors"
                                         >
-                                            <option value="" className="bg-neutral-800">Never</option>
+                                            {mode !== 'video' && <option value="" className="bg-neutral-800">Never</option>}
                                             <option value="60" className="bg-neutral-800">1 Minute</option>
                                             <option value="300" className="bg-neutral-800">5 Minutes</option>
                                             <option value="3600" className="bg-neutral-800">1 Hour</option>
@@ -342,7 +324,7 @@ export default function Home() {
                                 disabled={loading}
                                 className="w-full bg-white text-black font-bold py-4 rounded-xl shadow-[0_0_20px_rgba(255,255,255,0.3)] hover:shadow-[0_0_30px_rgba(255,255,255,0.5)] transition-all transform hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-50 disabled:cursor-not-allowed"
                             >
-                                {loading ? (progress > 0 ? `Uploading ${progress}%` : "Creating...") : "Create Secure Link"}
+                                {loading ? (mode === 'video' ? `Uploading ${progress}%` : "Creating link…") : "Create Share Link"}
                             </button>
                         </form>
                     </GlassCard>

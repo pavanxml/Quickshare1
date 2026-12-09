@@ -1,5 +1,5 @@
 {
-  "name": "quickshare",
+  "name": "parcel-lantern",
   "version": "1.0.0",
   "description": "",
   "main": "index.js",
@@ -19,17 +19,19 @@
     "@types/react-dom": "^19.2.3",
     "better-sqlite3": "^12.5.0",
     "eslint": "^9.39.2",
-    "eslint-config-next": "15.1.4",
+    "eslint-config-next": "15.5.29",
     "ioredis": "^5.8.2",
     "lucide-react": "^0.562.0",
     "nanoid": "^5.1.6",
-    "next": "15.1.4",
-    "react": "^19.2.3",
-    "react-dom": "^19.2.3",
-    "typescript": "^5.9.3"
+    "next": "15.5.29",
+    "react": "19.2.9",
+    "react-dom": "19.2.9",
+    "typescript": "^5.9.3",
+    "yazl": "3.3.1"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",
+    "@types/yazl": "3.3.1",
     "autoprefixer": "^10.4.23",
     "postcss": "^8.5.6",
     "tailwindcss": "^3.4.1"

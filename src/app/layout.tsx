@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
+import { APP_NAME } from "@/lib/brand";
 import "./globals.css";
 
 export const metadata: Metadata = {
-    title: "Pastebin Lite",
-    description: "Share text with generic constraints",
+    title: APP_NAME,
+    description: "Share files, notes, and links with optional expiry and view limits.",
 };
 
 export default function RootLayout({

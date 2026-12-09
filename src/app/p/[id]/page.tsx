@@ -1,5 +1,6 @@
 import { getAdapter } from "@/lib/factory";
-import { notFound } from "next/navigation";
+import { APP_NAME } from "@/lib/brand";
+import { notFound, redirect } from "next/navigation";
 import { Metadata } from "next";
 
 export const dynamic = "force-dynamic";
@@ -12,7 +13,7 @@ interface Props {
 export async function generateMetadata(props: Props): Promise<Metadata> {
     const params = await props.params;
     return {
-        title: `Shared ${params.id} - QuickShare`,
+        title: `Shared ${params.id} - ${APP_NAME}`,
     };
 }
 
@@ -43,21 +44,19 @@ export default async function ViewPaste(props: Props) {
         notFound();
     }
 
-    // Redirect if it's a shortened URL
     if (paste.type === 'url') {
-        // Validate it looks like a URL/Path
+        let dest: URL | undefined;
         try {
-            const dest = paste.content.startsWith('http') ? paste.content : `http://${paste.content}`;
-            // We must import redirect from next/navigation
-            const { redirect } = await import("next/navigation");
-            redirect(dest);
-        } catch (e) {
-            // If invalid URL, fall through to show it as text
+            const value = paste.content.trim();
+            dest = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `https://${value}`);
+        } catch {
+            // Invalid links are shown as plain text.
         }
+        if (dest?.protocol === "https:" || dest?.protocol === "http:") redirect(dest.href);
     }
 
     const isFile = paste.type === 'video' || paste.type === 'mixed';
-    const hasText = paste.type === 'text' || paste.type === 'mixed';
+    const hasText = paste.type === 'text' || paste.type === 'mixed' || paste.type === 'url';
 
     return (
         <main className="min-h-screen relative overflow-hidden flex flex-col items-center justify-center p-4">
@@ -70,7 +69,7 @@ export default async function ViewPaste(props: Props) {
             <div className="w-full max-w-4xl z-10">
                 <header className="mb-8 flex items-center justify-between px-4">
                     <h1 className="text-2xl font-black tracking-tighter bg-gradient-to-br from-white via-white to-white/50 bg-clip-text text-transparent opacity-80 hover:opacity-100 transition-opacity cursor-default">
-                        QuickShare
+                        {APP_NAME}
                     </h1>
                     <a
                         href="/"
@@ -114,7 +113,6 @@ export default async function ViewPaste(props: Props) {
                                             src={paste.file_url}
                                             controls
                                             className="w-full h-full max-h-[70vh]"
-                                            poster="/video-placeholder.png"
                                         >
                                             Your browser does not support the video tag.
                                         </video>
@@ -124,7 +122,7 @@ export default async function ViewPaste(props: Props) {
                                         {/* eslint-disable-next-line @next/next/no-img-element */}
                                         <img
                                             src={paste.file_url}
-                                            alt="Shared Content"
+                                            alt="Shared image"
                                             className="max-w-full max-h-[70vh] object-contain rounded-lg shadow-2xl"
                                         />
                                     </div>
@@ -138,7 +136,7 @@ export default async function ViewPaste(props: Props) {
                                             <p className="text-white/40 text-sm font-mono mb-6">{paste.mime_type || 'Unknown Type'}</p>
 
                                             <a
-                                                href={paste.file_url}
+                                                href={`${paste.file_url}?download=1`}
                                                 download
                                                 className="inline-flex items-center gap-2 bg-white text-black px-6 py-3 rounded-xl font-bold hover:bg-neutral-200 transition-colors"
                                             >
@@ -150,6 +148,14 @@ export default async function ViewPaste(props: Props) {
                                 )}
                             </div>
                         ) : null}
+
+                        {paste.file_url && (paste.mime_type?.startsWith('video/') || paste.mime_type?.startsWith('image/')) && (
+                            <div className="flex justify-end px-6 py-3">
+                                <a href={`${paste.file_url}?download=1`} download className="text-sm font-semibold text-white hover:underline">
+                                    Download file
+                                </a>
+                            </div>
+                        )}
 
                         {/* Text Content */}
                         {hasText && paste.content && paste.content !== "File Share" && (
@@ -166,7 +172,7 @@ export default async function ViewPaste(props: Props) {
                         <div className="bg-white/5 border-t border-white/10 px-6 py-3 text-center">
                             <p className="text-white/30 text-xs flex items-center justify-center gap-2">
                                 <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
-                                Auto-deletes at {new Date(paste.expires_at).toLocaleString()}
+                                Link expires at {new Date(paste.expires_at).toLocaleString()}
                             </p>
                         </div>
                     )}
